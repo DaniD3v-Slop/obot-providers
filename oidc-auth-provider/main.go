@@ -24,7 +24,7 @@ import (
 
 type Options struct {
 	IssuerURL                         string `env:"OBOT_OIDC_AUTH_PROVIDER_ISSUER_URL"`
-	Scopes                            string `optional:"true" default:"openid email profile" env:"OBOT_OIDC_AUTH_PROVIDER_SCOPES"`
+	Scopes                            string `optional:"true" default:"openid email profile groups" env:"OBOT_OIDC_AUTH_PROVIDER_SCOPES"`
 	AllowUnverifiedEmail              string `optional:"true" env:"OBOT_OIDC_AUTH_PROVIDER_ALLOW_UNVERIFIED_EMAIL"`
 	ClientID                          string `env:"OBOT_OIDC_AUTH_PROVIDER_CLIENT_ID"`
 	ClientSecret                      string `env:"OBOT_OIDC_AUTH_PROVIDER_CLIENT_SECRET"`
