@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	oauth2proxy "github.com/oauth2-proxy/oauth2-proxy/v7"
@@ -131,7 +133,40 @@ func main() {
 	mux.HandleFunc("/{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Write(fmt.Appendf(nil, "http://%s", addr))
 	})
-	mux.HandleFunc("/obot-get-state", state.ObotGetState(oauthProxy))
+	// The ID token's groups claim, kept from each user's latest session for Obot's group lookups,
+	// which name only the user. Obot fetches a session's state before it looks up its groups.
+	var userGroups sync.Map
+	mux.HandleFunc("/obot-get-state", func(w http.ResponseWriter, r *http.Request) {
+		var sr state.SerializableRequest
+		if err := json.NewDecoder(r.Body).Decode(&sr); err != nil {
+			http.Error(w, fmt.Sprintf("failed to decode request body: %v", err), http.StatusBadRequest)
+			return
+		}
+
+		reqObj, err := http.NewRequest(sr.Method, sr.URL, nil)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("failed to create request object: %v", err), http.StatusBadRequest)
+			return
+		}
+		reqObj.Header = sr.Header
+
+		ss, err := state.GetSerializableState(oauthProxy, reqObj)
+		if err != nil {
+			state.WriteStateError(w, err)
+			return
+		}
+
+		groups := make(state.GroupInfoList, len(ss.Groups))
+		for i, name := range ss.Groups {
+			groups[i] = state.GroupInfo{ID: name, Name: name}
+		}
+		userGroups.Store(ss.User, groups)
+		ss.GroupInfos = groups
+
+		if err := json.NewEncoder(w).Encode(ss); err != nil {
+			http.Error(w, fmt.Sprintf("failed to encode state: %v", err), http.StatusInternalServerError)
+		}
+	})
 	mux.HandleFunc("/obot-get-user-info", func(w http.ResponseWriter, r *http.Request) {
 		userInfoURL, err := profile.Discover(r.Context(), opts.IssuerURL)
 		if err != nil {
@@ -148,7 +183,19 @@ func main() {
 		json.NewEncoder(w).Encode(userInfo)
 	})
 	mux.HandleFunc("/obot-list-user-auth-groups", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
+		user, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("failed to read user ID: %v", err), http.StatusBadRequest)
+			return
+		}
+
+		groups, ok := userGroups.Load(string(user))
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+
+		json.NewEncoder(w).Encode(groups)
 	})
 	mux.HandleFunc("/", oauthProxy.ServeHTTP)
 
